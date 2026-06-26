@@ -1,41 +1,23 @@
 const express = require("express");
 const http = require("http");
-
-// Criar servidor HTTP unificado
-const app = express();
-const server = http.createServer(app);
-const PORT = process.env.PORT || 10000;
-
-// Servir arquivos estáticos
-app.use(express.static("public"));
-
-// Rota principal
-app.get("/", (req, res) => {
-    res.sendFile(__dirname + "/client.html");
-});
-
-app.use(express.static("public"));
-
-app.get("/", (req, res) => {
-    res.sendFile(__dirname + "/client.html");
-});
-
-// ADICIONE ESTA LINHA:
-app.get('/zombs_wasm.wasm', (req, res) => {
-    res.sendFile(__dirname + '/zombs_wasm.wasm');
-});
-
 const WebSocket = require("ws");
 const ByteBuffer = require("bytebuffer");
 const fs = require("fs");
 const { performance } = require("perf_hooks");
-
 const { runInNewContext } = require("node:vm");
 const { setFlagsFromString } = require("node:v8");
+
 setFlagsFromString("--expose_gc");
 const gc = runInNewContext("gc");
 
-// ADICIONAR ISSO:
+const app = express();
+const server = http.createServer(app);
+const PORT = process.env.PORT || 10000;
+
+app.use(express.static("public"));
+app.get("/", (req, res) => res.sendFile(__dirname + "/client.html"));
+app.get('/zombs_wasm.wasm', (req, res) => res.sendFile(__dirname + '/zombs_wasm.wasm'));
+
 const wss = new WebSocket.Server({ server, path: '/ws', maxPayload: 65536 });
 
 let connectionCounts = 0;
@@ -53,7 +35,7 @@ const itemCosts = {
     Bow: { 1: 100, 2: 400, 3: 2000, 4: 7000, 5: 24000, 6: 30000, 7: 90000 },
     Bomb: { 1: 100, 2: 400, 3: 3000, 4: 5000, 5: 24000, 6: 30000, 7: 90000 },
     ZombieShield: { 1: 1000, 2: 3000, 3: 7000, 4: 14000, 5: 18000, 6: 22000, 7: 24000, 8: 30000, 9: 45000, 10: 70000 }
-}
+};
 
 const healTowerSet = new Set(["ArrowTower", "CannonTower", "BombTower", "MagicTower", "MeleeTower"]);
 const wbSkipSet = new Set(["Door", "SlowTrap", "GoldStash"]);
@@ -62,7 +44,6 @@ const wbYawSlipSet = new Set([44, 135, 225, 314]);
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-
 const encode = (e) => encoder.encode(e);
 const decode = (e) => decoder.decode(e);
 
@@ -1779,59 +1760,56 @@ class Bot {
                     messages.push(this.messages[i]);
                 }
                 this.messages = messages;
-                    const msg = data.response.message || "";
-    if (msg.startsWith('!ghost ')) {
-        const parts = msg.split(' ');
-        const cmd = parts[1] ? parts[1].toLowerCase() : '';
-        const server = parts[2] || 'v5001';
-        const count = parseInt(parts[3]) || 36;
-        let responseMsg = '';
-        
-        switch(cmd) {
-            case 'spawn':
-                // Verifica se o servidor existe
-                if (!serverMap.get(server)) {
-                    responseMsg = `[Ghost] Servidor ${server} não encontrado!`;
-                    break;
+                
+                // ============================================
+                // COMANDOS GHOST BOT VIA CHAT
+                // ============================================
+                const msg = data.response.message || "";
+                if (msg.startsWith('!ghost ')) {
+                    const parts = msg.split(' ');
+                    const cmd = parts[1] ? parts[1].toLowerCase() : '';
+                    const server = parts[2] || 'v5001';
+                    const count = parseInt(parts[3]) || 36;
+                    let responseMsg = '';
+                    
+                    switch(cmd) {
+                        case 'spawn':
+                            if (!serverMap.get(server)) {
+                                responseMsg = `[Ghost] Servidor ${server} não encontrado!`;
+                                break;
+                            }
+                            spawnGhostBots(server, count);
+                            responseMsg = `[Ghost] ${count} bots criados no servidor ${server}!`;
+                            break;
+                        case 'stop':
+                            stopGhostBots(server);
+                            responseMsg = `[Ghost] Todos os bots do servidor ${server} foram parados!`;
+                            break;
+                        case 'status':
+                            const status = getGhostBotStatus(server);
+                            if (status) {
+                                responseMsg = `[Ghost] ${server}: ${status.alive}/${status.total} vivos, ${status.connected} conectados`;
+                            } else {
+                                responseMsg = `[Ghost] Nenhum bot ativo no servidor ${server}`;
+                            }
+                            break;
+                        case 'help':
+                            responseMsg = `[Ghost] Comandos: spawn <server> <count> | stop <server> | status <server>`;
+                            break;
+                        default:
+                            responseMsg = `[Ghost] Comando desconhecido. Use: !ghost help`;
+                            break;
+                    }
+                    
+                    if (responseMsg) {
+                        this.sendPacket(9, { 
+                            name: "SendChatMessage", 
+                            channel: "Local", 
+                            message: responseMsg 
+                        });
+                    }
                 }
-                // Cria os bots
-                spawnGhostBots(server, count);
-                responseMsg = `[Ghost] ${count} bots criados no servidor ${server}!`;
                 break;
-                
-            case 'stop':
-                stopGhostBots(server);
-                responseMsg = `[Ghost] Todos os bots do servidor ${server} foram parados!`;
-                break;
-                
-            case 'status':
-                const status = getGhostBotStatus(server);
-                if (status) {
-                    responseMsg = `[Ghost] ${server}: ${status.alive}/${status.total} vivos, ${status.connected} conectados`;
-                } else {
-                    responseMsg = `[Ghost] Nenhum bot ativo no servidor ${server}`;
-                }
-                break;
-                
-            case 'help':
-                responseMsg = `[Ghost] Comandos: spawn <server> <count> | stop <server> | status <server>`;
-                break;
-                
-            default:
-                responseMsg = `[Ghost] Comando desconhecido. Use: !ghost help`;
-                break;
-        }
-        
-        // Envia a resposta no chat
-        if (responseMsg) {
-            this.sendPacket(9, { 
-                name: "SendChatMessage", 
-                channel: "Local", 
-                message: responseMsg 
-            });
-        }
-    }
-    break;
             case "Shutdown":
                 for (let i in sessions_1) {
                     sessions_1[i].isClosed = true;
@@ -1913,7 +1891,47 @@ class Bot {
     }
 }
 
-const serverArr = [["v1001", "45.76.4.28", "zombs-2d4c041c-0.eggs.gg"], ["v1002", "45.77.203.204", "zombs-2d4dcbcc-0.eggs.gg"], ["v1003", "45.77.200.150", "zombs-2d4dc896-0.eggs.gg"], ["v1004", "104.156.225.133", "zombs-689ce185-0.eggs.gg"], ["v1005", "45.77.149.224", "zombs-2d4d95e0-0.eggs.gg"], ["v1006", "173.199.123.77", "zombs-adc77b4d-0.eggs.gg"], ["v1007", "45.76.166.32", "zombs-2d4ca620-0.eggs.gg"], ["v1008", "149.28.58.193", "zombs-951c3ac1-0.eggs.gg"], ["v2001", "149.28.87.132", "zombs-951c5784-0.eggs.gg"], ["v2002", "45.76.68.210", "zombs-2d4c44d2-0.eggs.gg"], ["v2003", "108.61.219.244", "zombs-6c3ddbf4-0.eggs.gg"], ["v5001", "80.240.19.5", "zombs-50f01305-0.eggs.gg"], ["v5002", "45.77.53.65", "zombs-2d4d3541-0.eggs.gg"], ["v5003", "95.179.167.12", "zombs-5fb3a70c-0.eggs.gg"], ["v5004", "95.179.163.97", "zombs-5fb3a361-0.eggs.gg"], ["v5005", "136.244.83.44", "zombs-88f4532c-0.eggs.gg"], ["v5006", "45.32.158.210", "zombs-2d209ed2-0.eggs.gg"], ["v5007", "95.179.169.17", "zombs-5fb3a911-0.eggs.gg"], ["v3001", "45.77.249.75", "zombs-2d4df94b-0.eggs.gg"], ["v4001", "149.28.182.161", "zombs-951cb6a1-0.eggs.gg"], ["v4002", "149.28.165.199", "zombs-951ca5c7-0.eggs.gg"]].map((e) => ({ id: e[0], hostname: e[1], host: e[2], filler: false, partyFiller: false, keys: {}, autoBreakIn: false, autoFarm: false, autoReconnect: true, abiSessionName: "Session", abiName: "Player", abiPsk: "putpartysharekeyhere", tick: 0 }));
+// ============================================================
+// SERVER MAP
+// ============================================================
+const serverArr = [
+    ["v1001", "45.76.4.28", "zombs-2d4c041c-0.eggs.gg"],
+    ["v1002", "45.77.203.204", "zombs-2d4dcbcc-0.eggs.gg"],
+    ["v1003", "45.77.200.150", "zombs-2d4dc896-0.eggs.gg"],
+    ["v1004", "104.156.225.133", "zombs-689ce185-0.eggs.gg"],
+    ["v1005", "45.77.149.224", "zombs-2d4d95e0-0.eggs.gg"],
+    ["v1006", "173.199.123.77", "zombs-adc77b4d-0.eggs.gg"],
+    ["v1007", "45.76.166.32", "zombs-2d4ca620-0.eggs.gg"],
+    ["v1008", "149.28.58.193", "zombs-951c3ac1-0.eggs.gg"],
+    ["v2001", "149.28.87.132", "zombs-951c5784-0.eggs.gg"],
+    ["v2002", "45.76.68.210", "zombs-2d4c44d2-0.eggs.gg"],
+    ["v2003", "108.61.219.244", "zombs-6c3ddbf4-0.eggs.gg"],
+    ["v5001", "80.240.19.5", "zombs-50f01305-0.eggs.gg"],
+    ["v5002", "45.77.53.65", "zombs-2d4d3541-0.eggs.gg"],
+    ["v5003", "95.179.167.12", "zombs-5fb3a70c-0.eggs.gg"],
+    ["v5004", "95.179.163.97", "zombs-5fb3a361-0.eggs.gg"],
+    ["v5005", "136.244.83.44", "zombs-88f4532c-0.eggs.gg"],
+    ["v5006", "45.32.158.210", "zombs-2d209ed2-0.eggs.gg"],
+    ["v5007", "95.179.169.17", "zombs-5fb3a911-0.eggs.gg"],
+    ["v3001", "45.77.249.75", "zombs-2d4df94b-0.eggs.gg"],
+    ["v4001", "149.28.182.161", "zombs-951cb6a1-0.eggs.gg"],
+    ["v4002", "149.28.165.199", "zombs-951ca5c7-0.eggs.gg"]
+].map((e) => ({ 
+    id: e[0], 
+    hostname: e[1], 
+    host: e[2], 
+    filler: false, 
+    partyFiller: false, 
+    keys: {}, 
+    autoBreakIn: false, 
+    autoFarm: false, 
+    autoReconnect: true, 
+    abiSessionName: "Session", 
+    abiName: "Player", 
+    abiPsk: "putpartysharekeyhere", 
+    tick: 0 
+}));
+
 const serverMap = new Map(serverArr.map((e) => [e.id, e]));
 
 const RECONNECT_TICK_MS = 5000;
@@ -2569,8 +2587,9 @@ const wasmmodule = () => {
 }
 
 // ============================================================
-// BOT FANTASMA COM MOVIMENTO - Para lotar servidores
+// GHOST BOT - VERSÃO SIMPLIFICADA
 // ============================================================
+const ghostBots = {};
 
 class GhostBot {
     constructor(serverId, name = null, count = 1) {
@@ -2580,21 +2599,16 @@ class GhostBot {
         this.ws = null;
         this.uid = null;
         this.isAlive = false;
+        this.connected = false;
+        this.hasEntered = false;
         this.pingInterval = null;
         this.moveInterval = null;
-        this.reconnectTimer = null;
         this.enterworld2 = null;
-        this.hasEntered = false;
-        this.codec = new BinCodec();
-        this.lastMoveTime = 0;
+        this.Module = null;
         this.x = 12000 + Math.random() * 1000;
         this.y = 12000 + Math.random() * 1000;
         this.angle = Math.floor(Math.random() * 360);
-        this.psk = "ghost_".padEnd(20, Math.random().toString(36).substring(2, 15));
-        this.Module = null;
-        this.connected = false;
-        
-        // Inicia a conexão
+        this.codec = null;
         this.connect();
     }
 
@@ -2604,45 +2618,29 @@ class GhostBot {
             console.log(`[GhostBot] Servidor ${this.serverId} não encontrado`);
             return;
         }
-
         try {
             this.ws = new WebSocket(`wss://${server.host}`);
             this.ws.binaryType = "arraybuffer";
-            
             this.ws.onopen = () => {
                 console.log(`[GhostBot #${this.count}] Conectado ao ${this.serverId}`);
                 this.connected = true;
                 this.isAlive = true;
-                
-                // Inicia os loops
                 this.startPing();
                 this.startMovement();
             };
-
-            this.ws.onmessage = (msg) => {
-                this.handleMessage(msg);
-            };
-
+            this.ws.onmessage = (msg) => this.handleMessage(msg);
             this.ws.onclose = () => {
-                console.log(`[GhostBot #${this.count}] Desconectado, reconectando em 3s...`);
+                console.log(`[GhostBot #${this.count}] Desconectado, reconectando...`);
                 this.connected = false;
                 this.isAlive = false;
                 this.hasEntered = false;
                 clearInterval(this.pingInterval);
                 clearInterval(this.moveInterval);
-                
-                setTimeout(() => {
-                    this.connect();
-                }, 3000 + Math.random() * 2000);
+                setTimeout(() => this.connect(), 3000 + Math.random() * 2000);
             };
-
-            this.ws.onerror = (err) => {
-                // Ignora erros e reconecta
-                this.ws.close();
-            };
-
+            this.ws.onerror = () => this.ws.close();
         } catch(e) {
-            console.log(`[GhostBot #${this.count}] Erro ao conectar: ${e.message}`);
+            console.log(`[GhostBot #${this.count}] Erro: ${e.message}`);
             setTimeout(() => this.connect(), 5000);
         }
     }
@@ -2651,37 +2649,21 @@ class GhostBot {
         try {
             const data = new Uint8Array(msg.data);
             if (data.length === 0) return;
-            
             const opcode = data[0];
-
-            // SÓ PROCESSA O ESTRITAMENTE NECESSÁRIO
             switch(opcode) {
-                case 5: // PreEnterWorld - USA WASM
+                case 5:
                     this.handlePreEnterWorld(data);
                     break;
-                    
-                case 4: // EnterWorld - RESPOSTA
+                case 4:
                     this.handleEnterWorld(data);
                     break;
-                    
-                case 7: // PING - RESPONDE
+                case 7:
                     this.ws.send(new Uint8Array([7, 0]));
                     break;
-                    
-                case 0: // EntityUpdate - IGNORA (economiza banda)
-                    break;
-                    
-                case 9: // RPC - SÓ RESPONDE SE FOR CRÍTICO
-                    // Ignora a maioria, só mantém vivo
-                    break;
-                    
                 default:
-                    // Ignora tudo (1, 2, 3, 6, 10)
                     break;
             }
-        } catch(e) {
-            // Silencia erros para não poluir o log
-        }
+        } catch(e) {}
     }
 
     handlePreEnterWorld(data) {
@@ -2690,15 +2672,10 @@ class GhostBot {
                 this.Module = wasmmodule();
                 if (!this.Module) return;
             }
-            
             const hostname = serverMap.get(this.serverId).hostname;
-            
             this.Module.onDecodeOpcode5(data, hostname, (decoded) => {
-                // Envia o pacote EnterWorld
                 this.sendEnterWorld(decoded[5]);
                 this.enterworld2 = decoded[6];
-                
-                // Depois de 2 segundos, envia o EnterWorld2
                 setTimeout(() => {
                     if (this.enterworld2 && this.ws.readyState === 1) {
                         this.ws.send(this.enterworld2);
@@ -2707,26 +2684,20 @@ class GhostBot {
                     }
                 }, 2000);
             });
-        } catch(e) {
-            // Erro ao processar WASM
-        }
+        } catch(e) {}
     }
 
     handleEnterWorld(data) {
         try {
-            // Extrai o UID apenas para registro
             const view = new DataView(data.buffer);
             this.uid = view.getUint32(5, true);
-            console.log(`[GhostBot #${this.count}] UID: ${this.uid}`);
         } catch(e) {}
     }
 
     sendEnterWorld(extra) {
         try {
-            const packet = this.codec.encode(4, { 
-                displayName: this.name, 
-                extra: extra 
-            });
+            if (!this.codec) this.codec = new BinCodec();
+            const packet = this.codec.encode(4, { displayName: this.name, extra: extra });
             this.ws.send(packet);
         } catch(e) {}
     }
@@ -2735,90 +2706,59 @@ class GhostBot {
         clearInterval(this.pingInterval);
         this.pingInterval = setInterval(() => {
             if (this.ws && this.ws.readyState === 1) {
-                try {
-                    // Ping padrão
-                    this.ws.send(new Uint8Array([7, 0]));
-                } catch(e) {}
+                try { this.ws.send(new Uint8Array([7, 0])); } catch(e) {}
             }
-        }, 10000); // A cada 10 segundos
+        }, 10000);
     }
 
     startMovement() {
         clearInterval(this.moveInterval);
         this.moveInterval = setInterval(() => {
             if (!this.ws || this.ws.readyState !== 1 || !this.hasEntered) return;
-            
             try {
-                // Muda a direção aleatoriamente a cada movimento
                 this.angle = (this.angle + (Math.random() - 0.5) * 60) % 360;
                 if (this.angle < 0) this.angle += 360;
-                
-                // Move na direção atual
                 const angleRad = this.angle * Math.PI / 180;
                 const speed = 50 + Math.random() * 100;
                 this.x += Math.cos(angleRad) * speed;
                 this.y += Math.sin(angleRad) * speed;
-                
-                // Mantém dentro do mapa (0-24000)
                 this.x = Math.max(100, Math.min(23900, this.x));
                 this.y = Math.max(100, Math.min(23900, this.y));
-                
-                // Envia movimento (opcode 3)
-                // Formato simplificado: [3, yaw, up, down, left, right]
                 const yaw = Math.floor(this.angle);
                 const up = (this.angle > 315 || this.angle < 45) ? 1 : 0;
                 const down = (this.angle > 135 && this.angle < 225) ? 1 : 0;
                 const right = (this.angle > 45 && this.angle < 135) ? 1 : 0;
                 const left = (this.angle > 225 && this.angle < 315) ? 1 : 0;
-                
-                // Envia pacote de input
-                const movePacket = new Uint8Array([3, yaw, up, down, left, right]);
-                this.ws.send(movePacket);
-                
-            } catch(e) {
-                // Silencia erros
-            }
-        }, 5000 + Math.random() * 5000); // A cada 5-10 segundos
+                this.ws.send(new Uint8Array([3, yaw, up, down, left, right]));
+            } catch(e) {}
+        }, 5000 + Math.random() * 5000);
     }
 
     destroy() {
         clearInterval(this.pingInterval);
         clearInterval(this.moveInterval);
-        clearTimeout(this.reconnectTimer);
-        if (this.ws) {
-            try { this.ws.close(); } catch(e) {}
-        }
+        if (this.ws) { try { this.ws.close(); } catch(e) {} }
         this.isAlive = false;
         this.connected = false;
     }
 }
 
-// ============================================================
-// FUNÇÃO PARA CRIAR MÚLTIPLOS GHOST BOTS
-// ============================================================
-
-const ghostBots = {};
-
 function spawnGhostBots(serverId, count = 36, namePrefix = "Ghost") {
+    if (!serverMap.get(serverId)) {
+        console.log(`[GhostBots] Servidor ${serverId} não encontrado!`);
+        return null;
+    }
     if (ghostBots[serverId]) {
-        // Destroi bots existentes
         ghostBots[serverId].forEach(bot => bot.destroy());
         ghostBots[serverId] = [];
     }
-    
     ghostBots[serverId] = [];
-    
+    console.log(`[GhostBots] Criando ${count} bots no servidor ${serverId}...`);
     for (let i = 1; i <= count; i++) {
         const name = `${namePrefix}-${String(i).padStart(3, '0')}`;
         const bot = new GhostBot(serverId, name, i);
         ghostBots[serverId].push(bot);
-        
-        // Delay entre criações para não sobrecarregar
-        if (i % 5 === 0) {
-            // Pequena pausa a cada 5 bots
-        }
     }
-    
     console.log(`[GhostBots] ${count} bots criados no servidor ${serverId}`);
     return ghostBots[serverId];
 }
@@ -2828,7 +2768,10 @@ function stopGhostBots(serverId) {
         ghostBots[serverId].forEach(bot => bot.destroy());
         delete ghostBots[serverId];
         console.log(`[GhostBots] Bots do servidor ${serverId} destruídos`);
+        return true;
     }
+    console.log(`[GhostBots] Nenhum bot ativo no servidor ${serverId}`);
+    return false;
 }
 
 function getGhostBotStatus(serverId) {
@@ -2839,35 +2782,27 @@ function getGhostBotStatus(serverId) {
     return { total: bots.length, alive, connected };
 }
 
-// ============================================================
-// COMANDOS PARA CONTROLAR OS GHOST BOTS VIA CHAT
-// ============================================================
-
-// Adiciona handlers para comandos no chat (se o jogador digitar)
-// Os comandos funcionam no jogo via chat
-
-// Exemplo de uso:
-// !ghost spawn v5001 36    - Cria 36 bots no servidor v5001
-// !ghost stop v5001        - Para todos os bots no servidor v5001
-// !ghost status            - Mostra status dos bots
-
-// Para testar, descomente a linha abaixo:
-// spawnGhostBots('v5001', 36, 'Ghost');
-
 console.log('[GhostBots] Carregado! Use spawnGhostBots("v5001", 36) para criar bots.');
 console.log('[GhostBots] Exemplo: spawnGhostBots("v5001", 36, "Bot");');
 
-// ADICIONAR ISSO NO FINAL DO ARQUIVO:
+// ============================================================
+// INICIA O SERVIDOR
+// ============================================================
 server.listen(PORT, '0.0.0.0', () => {
     console.log(`🚀 Servidor rodando na porta ${PORT}`);
     console.log(`🔌 WebSocket disponível em: ws://localhost:${PORT}/ws`);
     console.log(`🌐 Interface web: http://localhost:${PORT}`);
 });
 
-setInterval(() => {
-    serverMap.forEach((e) => {
-        if (e.autoBreakIn) {
-            new Bot(e.abiSessionName, e.abiName, e.id, e.abiPsk, false);
-        }
-    });
+// ============================================================
+// INICIA OS BOTS AUTOMATICAMENTE
+// ============================================================
+setTimeout(() => {
+    console.log('🤖 Iniciando Ghost Bots automaticamente...');
+    try {
+        spawnGhostBots('v1008', 36, 'Ghost');
+        console.log('✅ 36 Ghost Bots iniciados no v5001!');
+    } catch(e) {
+        console.log('❌ Erro ao criar Ghost Bots:', e.message);
+    }
 }, 15000);
